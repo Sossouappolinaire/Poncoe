@@ -2,6 +2,11 @@ plugins {
     id 'com.android.application' version '8.5.0'
 }
 
+tasks.register('prepareSrc', Copy) {
+    from('MainActivity.java')
+    into(layout.buildDirectory.dir('gensrc'))
+}
+
 android {
     namespace 'com.solfege.mesure'
     compileSdk 34
@@ -17,15 +22,18 @@ android {
     sourceSets {
         main {
             manifest.srcFile 'AndroidManifest.xml'
-            java {
-                srcDirs = ['.']
-                include 'MainActivity.java'
-            }
+            java.srcDirs = [layout.buildDirectory.dir('gensrc').get().asFile]
         }
     }
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+tasks.configureEach { t ->
+    if (t.name == 'preBuild' || t.name.endsWith('JavaWithJavac')) {
+        t.dependsOn('prepareSrc')
     }
 }
