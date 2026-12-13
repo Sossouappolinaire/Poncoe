@@ -3,11 +3,15 @@ package com.solfege.mesure;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Color;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioTrack;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
 import android.view.Gravity;
 import android.view.View;
@@ -28,6 +32,12 @@ import java.util.Locale;
 public class MainActivity extends Activity {
 
     private static final String[] NOTES = {"do", "ré", "mi", "fa", "sol", "la", "ti"};
+
+    private static final double[] FREQ = {261.63, 293.66, 329.63, 349.23, 392.00, 440.00, 493.88};
+    private static final int RATE = 22050;
+    private final AudioTrack[] pianos = new AudioTrack[7];
+
+    private String playedId = "";
 
     private TextToSpeech tts;
     private boolean ttsReady = false;
@@ -56,9 +66,23 @@ public class MainActivity extends Activity {
             String n = list.get(noteIdx % list.size());
             noteView.setText(n);
             infoView.setText("Temps " + (beat + 1) + " / " + temps);
+            int ni = java.util.Arrays.asList(NOTES).indexOf(n);
+            final String uid = "n" + noteIdx + ":" + ni + ":" + (beat == 0 ? 1 : 0);
             if (ttsReady) {
-                tts.setPitch(beat == 0 ? 1.25f : 1.0f);
-                tts.speak(n, TextToSpeech.QUEUE_FLUSH, null, "n" + noteIdx);
+                float[] semi = {0, 2, 4, 5, 7, 9, 11};
+                tts.setPitch((float) (0.75 * Math.pow(2, semi[ni] / 12.0)));
+                Bundle p = new Bundle();
+                p.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 0.9f);
+                tts.speak(n, TextToSpeech.QUEUE_FLUSH, p, uid);
+                long fb = Math.min(350L, (long) (60000L / bpm * 0.8));
+                handler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        playOnce(uid);
+                    }
+                }, fb);
+            } else {
+                playOnce(uid);
             }
             noteIdx++;
             beat++;
@@ -119,6 +143,8 @@ public class MainActivity extends Activity {
 
         setContentView(root);
 
+        buildPianos();
+
         tts = new TextToSpeech(this, new TextToSpeech.OnInitListener() {
             @Override
             public void onInit(int status) {
@@ -128,10 +154,82 @@ public class MainActivity extends Activity {
                 }
                 tts.setLanguage(Locale.FRENCH);
                 chooseFemaleVoice();
-                tts.setSpeechRate(1.1f);
+                tts.setSpeechRate(0.9f);
+                tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                    @Override
+                    public void onStart(String id) {
+                        final String f = id;
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                playOnce(f);
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onDone(String id) {
+                    }
+
+                    @Override
+                    public void onError(String id) {
+                        final String f = id;
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                playOnce(f);
+                            }
+                        });
+                    }
+                });
                 ttsReady = true;
             }
         });
+    }
+
+    private void buildPianos() {
+        for (int i = 0; i < FREQ.length; i++) {
+            int len = (int) (RATE * 1.2);
+            short[] buf = new short[len];
+            double[] amp = {1.0, 0.5, 0.3, 0.2, 0.1, 0.05};
+            for (int k = 0; k < len; k++) {
+                double t = (double) k / RATE;
+                double v = 0;
+                for (int h = 0; h < amp.length; h++) {
+                    v += amp[h] * Math.exp(-t * (2.5 + h * 1.5))
+                            * Math.sin(2 * Math.PI * FREQ[i] * (h + 1) * t);
+                }
+                double attack = Math.min(1.0, t / 0.005);
+                buf[k] = (short) (v * attack * 9000);
+            }
+            AudioTrack tr = new AudioTrack(AudioManager.STREAM_MUSIC, RATE,
+                    AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                    len * 2, AudioTrack.MODE_STATIC);
+            tr.write(buf, 0, len);
+            pianos[i] = tr;
+        }
+    }
+
+    private void playOnce(String uid) {
+        if (uid == null || uid.equals(playedId) || !running) return;
+        playedId = uid;
+        try {
+            String[] parts = uid.split(":");
+            playPiano(Integer.parseInt(parts[1]), "1".equals(parts[2]) ? 1.0f : 0.7f);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void playPiano(int i, float vol) {
+        if (i < 0 || pianos[i] == null) return;
+        try {
+            AudioTrack tr = pianos[i];
+            tr.stop();
+            tr.reloadStaticData();
+            tr.setVolume(vol);
+            tr.play();
+        } catch (Exception ignored) {
+        }
     }
 
     private void chooseFemaleVoice() {
@@ -182,6 +280,12 @@ public class MainActivity extends Activity {
         running = false;
         handler.removeCallbacks(tick);
         if (tts != null) tts.stop();
+        for (AudioTrack a : pianos) {
+            try {
+                if (a != null) a.stop();
+            } catch (Exception ignored) {
+            }
+        }
         startBtn.setText("Démarrer");
         noteView.setText("—");
         refreshInfo();
@@ -275,6 +379,9 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         handler.removeCallbacks(tick);
+        for (AudioTrack a : pianos) {
+            if (a != null) a.release();
+        }
         if (tts != null) {
             tts.stop();
             tts.shutdown();
