@@ -1,0 +1,31 @@
+plugins {
+    id 'com.android.application' version '8.5.0'
+}
+
+android {
+    namespace 'com.solfege.mesure'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.solfege.mesure'
+        minSdk 21
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java {
+                srcDirs = ['.']
+                include 'MainActivity.java'
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
